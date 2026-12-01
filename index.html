@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>我的記帳儀表板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 pb-10">
+
+  <div class="max-w-md mx-auto p-4 space-y-4">
+    <div class="flex justify-between items-center bg-white p-4 rounded-2xl shadow-sm">
+      <h1 class="text-lg font-bold text-slate-800">📊 消費分析</h1>
+      <input type="month" id="monthPicker" class="border border-slate-300 rounded-lg px-2 py-1 text-sm bg-slate-50">
+    </div>
+
+    <div class="bg-emerald-600 text-white p-5 rounded-2xl shadow-md">
+      <p class="text-emerald-100 text-sm">本月總支出</p>
+      <p id="totalAmount" class="text-3xl font-bold mt-1">$0</p>
+    </div>
+
+    <div class="bg-white p-4 rounded-2xl shadow-sm">
+      <h2 class="text-sm font-semibold text-slate-500 mb-3">分類佔比（點擊圖表查看金額）</h2>
+      <div class="relative h-64 flex items-center justify-center">
+        <canvas id="expenseChart"></canvas>
+        <p id="emptyMsg" class="hidden text-slate-400 text-sm">這個月還沒有消費紀錄</p>
+      </div>
+    </div>
+
+    <div class="bg-white p-4 rounded-2xl shadow-sm">
+      <h2 class="text-sm font-semibold text-slate-500 mb-3">近期明細</h2>
+      <ul id="transactionList" class="divide-y divide-slate-100 text-sm">
+        <li class="py-4 text-center text-slate-400">資料載入中...</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    const LIFF_ID = '貼上你的_LIFF_ID';
+    const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbyTwdAABv5k1_5U8AixUe8S0tNt61k9T5Ey0Cw-kNEbMVCqAdEwLoDF47cU-TnUfhvA/exec';
+
+    let allRecords = [];
+    let chartInstance = null;
+    let currentUserId = '';
+
+    const monthPicker = document.getElementById('monthPicker');
+    const today = new Date();
+    monthPicker.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    monthPicker.addEventListener('change', renderDashboard);
+
+    async function init() {
+      try {
+        await liff.init({ liffId: LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+        const profile = await liff.getProfile();
+        currentUserId = profile.userId;
+        await fetchData();
+      } catch (err) {
+        console.error('LIFF 初始化或登入失敗:', err);
+        document.getElementById('transactionList').innerHTML =
+          '<li class="py-4 text-center text-red-500">請從 LINE 內開啟此儀表板以驗證身分</li>';
+      }
+    }
+
+    async function fetchData() {
+      try {
+        const endpoint = `${GAS_API_URL}?userId=${encodeURIComponent(currentUserId)}`;
+        const res = await fetch(endpoint);
+        const json = await res.json();
+        if (json.status !== 'success') {
+          throw new Error(json.message || '身分驗證未通過');
+        }
+        allRecords = json.data || [];
+        renderDashboard();
+      } catch (err) {
+        document.getElementById('transactionList').innerHTML =
+          '<li class="py-4 text-center text-red-500">資料讀取失敗，請確認身分權限或 API 設定</li>';
+      }
+    }
+
+    function renderDashboard() {
+      const selectedMonth = monthPicker.value;
+      const filtered = allRecords.filter(r => r.date.startsWith(selectedMonth));
+
+      let total = 0;
+      const categoryMap = {};
+      filtered.forEach(r => {
+        total += r.amount;
+        categoryMap[r.category] = (categoryMap[r.category] || 0) + r.amount;
+      });
+
+      document.getElementById('totalAmount').textContent = `$${total.toLocaleString()}`;
+
+      const ctx = document.getElementById('expenseChart');
+      const emptyMsg = document.getElementById('emptyMsg');
+      if (chartInstance) chartInstance.destroy();
+
+      if (filtered.length === 0) {
+        ctx.classList.add('hidden');
+        emptyMsg.classList.remove('hidden');
+      } else {
+        ctx.classList.remove('hidden');
+        emptyMsg.classList.add('hidden');
+        chartInstance = new Chart(ctx, {
+          type: 'doughnut',
+          data: {
+            labels: Object.keys(categoryMap),
+            datasets: [{
+              data: Object.values(categoryMap),
+              backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#64748b'],
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom' } }
+          }
+        });
+      }
+
+      const listEl = document.getElementById('transactionList');
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<li class="py-4 text-center text-slate-400">無紀錄</li>';
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(r => `
+        <li class="py-3 flex justify-between items-center">
+          <div>
+            <span class="inline-block bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded mr-1">${r.category}</span>
+            <span class="font-medium text-slate-800">${r.item}</span>
+            <div class="text-xs text-slate-400 mt-0.5">${r.date}</div>
+          </div>
+          <span class="font-bold text-slate-700">$${r.amount.toLocaleString()}</span>
+        </li>
+      `).join('');
+    }
+
+    init();
+  </script>
+</body>
+</html>
