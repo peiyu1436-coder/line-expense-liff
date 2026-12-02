@@ -10,23 +10,24 @@
 </head>
 <body class="bg-slate-100 text-slate-800 pb-10">
 
-  <div class="max-w-md mx-auto p-4 space-y-4">
-    <div class="flex justify-between items-center bg-white p-4 rounded-2xl shadow-sm">
-      <h1 class="text-lg font-bold text-slate-800">📊 消費分析</h1>
-      <input type="month" id="monthPicker" class="border border-slate-300 rounded-lg px-2 py-1 text-sm bg-slate-50">
-    </div>
-
-    <div class="bg-emerald-600 text-white p-5 rounded-2xl shadow-md">
-      <p class="text-emerald-100 text-sm">本月總支出</p>
-      <p id="totalAmount" class="text-3xl font-bold mt-1">$0</p>
-    </div>
-
-    <div class="bg-white p-4 rounded-2xl shadow-sm">
-      <h2 class="text-sm font-semibold text-slate-500 mb-3">分類佔比（點擊圖表查看金額）</h2>
+<div class="bg-white p-4 rounded-2xl shadow-sm">
+      <h2 class="text-sm font-semibold text-slate-500 mb-3">分類佔比（點擊圖表篩選明細）</h2>
       <div class="relative h-64 flex items-center justify-center">
         <canvas id="expenseChart"></canvas>
         <p id="emptyMsg" class="hidden text-slate-400 text-sm">這個月還沒有消費紀錄</p>
       </div>
+    </div>
+
+    <div class="bg-white p-4 rounded-2xl shadow-sm">
+      <div class="flex justify-between items-center mb-3">
+        <h2 class="text-sm font-semibold text-slate-500">近期明細</h2>
+        <button id="clearFilterBtn" class="hidden text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full hover:bg-emerald-100">
+          <span id="filterLabel"></span> ✕
+        </button>
+      </div>
+      <ul id="transactionList" class="divide-y divide-slate-100 text-sm">
+        <li class="py-4 text-center text-slate-400">資料載入中...</li>
+      </ul>
     </div>
 
     <div class="bg-white p-4 rounded-2xl shadow-sm">
@@ -37,18 +38,52 @@
     </div>
   </div>
 
-  <script>
+<script>
     const LIFF_ID = '2012904759-mga3DDV4';
     const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbyTwdAABv5k1_5U8AixUe8S0tNt61k9T5Ey0Cw-kNEbMVCqAdEwLoDF47cU-TnUfhvA/exec';
 
     let allRecords = [];
+    let currentMonthRecords = [];
     let chartInstance = null;
     let currentUserId = '';
+    let selectedCategory = null;
+    let isDeleting = false;
 
     const monthPicker = document.getElementById('monthPicker');
+    const clearFilterBtn = document.getElementById('clearFilterBtn');
+    const filterLabel = document.getElementById('filterLabel');
+    const transactionList = document.getElementById('transactionList');
+
     const today = new Date();
     monthPicker.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-    monthPicker.addEventListener('change', renderDashboard);
+    monthPicker.addEventListener('change', () => {
+      selectedCategory = null;
+      renderDashboard();
+    });
+
+    clearFilterBtn.addEventListener('click', () => {
+      selectedCategory = null;
+      renderList();
+    });
+
+    // 使用事件委派處理刪除點擊，避免品項含特殊符號時破壞 HTML 屬性
+    transactionList.addEventListener('click', (e) => {
+      const btn = e.target.closest('.delete-btn');
+      if (!btn) return;
+      const rowIndex = Number(btn.dataset.rowIndex);
+      const item = btn.dataset.item;
+      const amount = Number(btn.dataset.amount);
+      deleteRecord(rowIndex, item, amount, btn);
+    });
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     async function init() {
       try {
@@ -62,7 +97,7 @@
         await fetchData();
       } catch (err) {
         console.error('LIFF 初始化或登入失敗:', err);
-        document.getElementById('transactionList').innerHTML =
+        transactionList.innerHTML =
           '<li class="py-4 text-center text-red-500">請從 LINE 內開啟此儀表板以驗證身分</li>';
       }
     }
@@ -78,18 +113,18 @@
         allRecords = json.data || [];
         renderDashboard();
       } catch (err) {
-        document.getElementById('transactionList').innerHTML =
+        transactionList.innerHTML =
           '<li class="py-4 text-center text-red-500">資料讀取失敗，請確認身分權限或 API 設定</li>';
       }
     }
 
     function renderDashboard() {
       const selectedMonth = monthPicker.value;
-      const filtered = allRecords.filter(r => r.date.startsWith(selectedMonth));
+      currentMonthRecords = allRecords.filter(r => r.date.startsWith(selectedMonth));
 
       let total = 0;
       const categoryMap = {};
-      filtered.forEach(r => {
+      currentMonthRecords.forEach(r => {
         total += r.amount;
         categoryMap[r.category] = (categoryMap[r.category] || 0) + r.amount;
       });
@@ -100,7 +135,7 @@
       const emptyMsg = document.getElementById('emptyMsg');
       if (chartInstance) chartInstance.destroy();
 
-      if (filtered.length === 0) {
+      if (currentMonthRecords.length === 0) {
         ctx.classList.add('hidden');
         emptyMsg.classList.remove('hidden');
       } else {
@@ -119,27 +154,93 @@
           options: {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { position: 'bottom' } }
+            plugins: { legend: { position: 'bottom' } },
+            onClick: (evt, elements) => {
+              if (!elements.length) return;
+              const clickedCategory = chartInstance.data.labels[elements[0].index];
+              selectedCategory = (selectedCategory === clickedCategory) ? null : clickedCategory;
+              renderList();
+            }
           }
         });
       }
 
-      const listEl = document.getElementById('transactionList');
-      if (filtered.length === 0) {
-        listEl.innerHTML = '<li class="py-4 text-center text-slate-400">無紀錄</li>';
+      renderList();
+    }
+
+    function renderList() {
+      if (selectedCategory) {
+        filterLabel.textContent = selectedCategory;
+        clearFilterBtn.classList.remove('hidden');
+      } else {
+        clearFilterBtn.classList.add('hidden');
+      }
+
+      const displayRecords = selectedCategory
+        ? currentMonthRecords.filter(r => r.category === selectedCategory)
+        : currentMonthRecords;
+
+      if (displayRecords.length === 0) {
+        transactionList.innerHTML = `<li class="py-4 text-center text-slate-400">${selectedCategory ? '此分類無紀錄' : '無紀錄'}</li>`;
         return;
       }
 
-      listEl.innerHTML = filtered.map(r => `
-        <li class="py-3 flex justify-between items-center">
-          <div>
-            <span class="inline-block bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded mr-1">${r.category}</span>
-            <span class="font-medium text-slate-800">${r.item}</span>
-            <div class="text-xs text-slate-400 mt-0.5">${r.date}</div>
+      transactionList.innerHTML = displayRecords.map(r => `
+        <li class="py-3 flex justify-between items-center gap-2">
+          <div class="min-w-0">
+            <span class="inline-block bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded mr-1">${escapeHtml(r.category)}</span>
+            <span class="font-medium text-slate-800 break-all">${escapeHtml(r.item)}</span>
+            <div class="text-xs text-slate-400 mt-0.5">${escapeHtml(r.date)}</div>
           </div>
-          <span class="font-bold text-slate-700">$${r.amount.toLocaleString()}</span>
+          <div class="flex items-center gap-3 shrink-0">
+            <span class="font-bold text-slate-700">$${r.amount.toLocaleString()}</span>
+            <button
+              type="button"
+              class="delete-btn text-slate-400 hover:text-red-500 text-xs px-2 py-1 rounded border border-slate-200 hover:border-red-200 hover:bg-red-50 transition"
+              data-row-index="${r.rowIndex}"
+              data-item="${escapeHtml(r.item)}"
+              data-amount="${r.amount}"
+              aria-label="刪除此筆紀錄"
+            >刪除</button>
+          </div>
         </li>
       `).join('');
+    }
+
+    async function deleteRecord(rowIndex, item, amount, btnEl) {
+      if (isDeleting) return;
+      if (!confirm(`確定要刪除這筆紀錄嗎？\n\n品項：${item}\n金額：$${amount.toLocaleString()}`)) {
+        return;
+      }
+
+      isDeleting = true;
+      const originalText = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = '刪除中';
+
+      try {
+        const params = new URLSearchParams({
+          action: 'delete',
+          userId: currentUserId,
+          rowIndex: String(rowIndex),
+          item: item,
+          amount: String(amount)
+        });
+        const res = await fetch(`${GAS_API_URL}?${params.toString()}`);
+        const json = await res.json();
+
+        if (json.status !== 'success') {
+          alert(json.message || '刪除失敗，將為你重新整理資料');
+        }
+        // 無論成功或資料已變動，皆重新抓取確保 rowIndex 與試算表完全同步
+        await fetchData();
+      } catch (err) {
+        alert('連線失敗，請稍後再試');
+        btnEl.disabled = false;
+        btnEl.textContent = originalText;
+      } finally {
+        isDeleting = false;
+      }
     }
 
     init();
