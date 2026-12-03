@@ -19,6 +19,16 @@
     <div class="bg-emerald-600 text-white p-5 rounded-2xl shadow-md">
       <p class="text-emerald-100 text-sm">本月總支出</p>
       <p id="totalAmount" class="text-3xl font-bold mt-1">$0</p>
+
+      <div id="budgetSection" class="hidden mt-4 pt-3 border-t border-emerald-500/50">
+        <div class="w-full bg-emerald-800/50 rounded-full h-2.5 overflow-hidden">
+          <div id="budgetBar" class="h-2.5 rounded-full transition-all duration-300 bg-white" style="width: 0%"></div>
+        </div>
+        <div class="flex justify-between items-center text-xs text-emerald-100 mt-2">
+          <span id="budgetInfo">預算 $0（0%）</span>
+          <span id="budgetRemaining" class="font-semibold">剩餘 $0</span>
+        </div>
+      </div>
     </div>
 
     <div class="bg-white p-4 rounded-2xl shadow-sm">
@@ -47,6 +57,7 @@
     const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbyTwdAABv5k1_5U8AixUe8S0tNt61k9T5Ey0Cw-kNEbMVCqAdEwLoDF47cU-TnUfhvA/exec';
 
     let allRecords = [];
+    let monthlyBudget = 0;
     let currentMonthRecords = [];
     let chartInstance = null;
     let currentUserId = '';
@@ -115,6 +126,7 @@
           throw new Error(json.message || '身分驗證未通過');
         }
         allRecords = json.data || [];
+        monthlyBudget = Number(json.monthlyBudget) || 0;
         renderDashboard();
       } catch (err) {
         transactionList.innerHTML =
@@ -134,6 +146,26 @@
       });
 
       document.getElementById('totalAmount').textContent = `$${total.toLocaleString()}`;
+      const budgetSection = document.getElementById('budgetSection');
+   if (monthlyBudget > 0) {
+     const pct = Math.round((total / monthlyBudget) * 100);
+     const barWidth = Math.min(pct, 100);
+     const remaining = monthlyBudget - total;
+
+     const barEl = document.getElementById('budgetBar');
+     barEl.style.width = `${barWidth}%`;
+     barEl.className = 'h-2.5 rounded-full transition-all duration-300 ' + (
+       pct > 90 ? 'bg-red-400' : pct >= 70 ? 'bg-amber-300' : 'bg-white'
+     );
+
+     document.getElementById('budgetInfo').textContent = `預算 $${monthlyBudget.toLocaleString()}（${pct}%）`;
+     document.getElementById('budgetRemaining').textContent = remaining >= 0
+       ? `剩餘 $${remaining.toLocaleString()}`
+       : `超支 $${Math.abs(remaining).toLocaleString()}`;
+     budgetSection.classList.remove('hidden');
+   } else {
+     budgetSection.classList.add('hidden');
+   }
 
       const ctx = document.getElementById('expenseChart');
       const emptyMsg = document.getElementById('emptyMsg');
