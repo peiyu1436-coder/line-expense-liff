@@ -64,7 +64,7 @@
     let monthlyBudget = 0;
     let currentMonthRecords = [];
     let chartInstance = null;
-    let currentUserId = '';
+    let currentIdToken = '';
     let selectedCategory = null;
     let isDeleting = false;
 
@@ -111,9 +111,12 @@
           liff.login();
           return;
         }
-        const profile = await liff.getProfile();
-        currentUserId = profile.userId;
-        await fetchData();
+        const idToken = liff.getIDToken();
+     if (!idToken) {
+       throw new Error('無法取得 ID Token，請確認 LIFF 已勾選 openid 權限');
+     }
+     currentIdToken = idToken;
+     await fetchData();
       } catch (err) {
         console.error('LIFF 初始化或登入失敗:', err);
         transactionList.innerHTML =
@@ -123,7 +126,7 @@
 
     async function fetchData() {
       try {
-        const endpoint = `${GAS_API_URL}?userId=${encodeURIComponent(currentUserId)}`;
+        const endpoint = `${GAS_API_URL}?idToken=${encodeURIComponent(currentIdToken)}`;
         const res = await fetch(endpoint);
         const json = await res.json();
         if (json.status !== 'success') {
@@ -284,7 +287,7 @@ function renderDashboard() {
       try {
         const params = new URLSearchParams({
           action: 'delete',
-          userId: currentUserId,
+          idToken: currentIdToken,
           rowIndex: String(rowIndex),
           item: item,
           amount: String(amount)
